@@ -55,30 +55,34 @@ runs:
           BODY=$(printf 'Apercu - Reset triggered...\n<!-- apercu-pending-reset -->')
           gh pr comment "${{ github.event.issue.number }}" --body "$BODY"
 
+          EXIT_CODE=0
           if [[ "${{ inputs.debug }}" == 'true' ]]; then
-            APERCU_OUTPUT=$(${{ github.action_path }}/apercu -j --markdown-file .body.md -d -s .apercu-state.json reset)
+            APERCU_OUTPUT=$(${{ github.action_path }}/apercu -j --markdown-file .body.md -d -s .apercu-state.json reset) || EXIT_CODE=$?
           else
-            APERCU_OUTPUT=$(${{ github.action_path }}/apercu -j --markdown-file .body.md -s .apercu-state.json reset)
+            APERCU_OUTPUT=$(${{ github.action_path }}/apercu -j --markdown-file .body.md -s .apercu-state.json reset) || EXIT_CODE=$?
           fi
 
           # Update comment
-          COMMENT_ID=$(gh api "repos/${{ github.repository }}/issues/$PR_NUMBER/comments" \
-                  --jq '[.[] | select(.body | contains("<!-- apercu-pending-reset")) | .id] | first')
+          if [ -f .body.md ]; then
+            COMMENT_ID=$(gh api "repos/${{ github.repository }}/issues/$PR_NUMBER/comments" \
+                    --jq '[.[] | select(.body | contains("<!-- apercu-pending-reset")) | .id] | first')
+  
+            gh api "repos/${{ github.repository }}/issues/comments/$COMMENT_ID" \
+                -X PATCH -f body="$(cat .body.md)"
+          fi
 
-          gh api "repos/${{ github.repository }}/issues/comments/$COMMENT_ID" \
-              -X PATCH -f body="$(cat .body.md)"
+          DATABASE_CONNECTIONS="$(echo "$APERCU_OUTPUT" | grep "DATABASE_CONNECTIONS" | cut -d "=" -f 2- || true)"
+          if [[ "$DATABASE_CONNECTIONS" != "" ]]; then
+            echo "database_connections=${DATABASE_CONNECTIONS}" >> "$GITHUB_OUTPUT"
+          fi
+          exit EXIT_CODE
 
         else
 
           gh pr comment "${{ github.event.issue.number }}" --body "Unknown command \"/apercu $COMMAND\""
 
         fi
-
-        DATABASE_CONNECTIONS="$(echo "$APERCU_OUTPUT" | grep "DATABASE_CONNECTIONS" | cut -d "=" -f 2-)"
-        if [[ "$DATABASE_CONNECTIONS" != "" ]]; then
-          echo "database_connections=${DATABASE_CONNECTIONS}" >> "$GITHUB_OUTPUT"
-        fi
-    - if: ${{ github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/apercu') }}
+    - if: ${{ !cancelled() && github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/apercu') }}
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
